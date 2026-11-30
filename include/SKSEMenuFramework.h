@@ -42,5 +42,7 @@ FUNCTION_PREFIX void UnregisterEvent(int64_t id);
 FUNCTION_PREFIX float GetMenuFrameworkVersion();
 FUNCTION_PREFIX uint32_t GetMenuFrameworkAPIVersion();
 FUNCTION_PREFIX WindowInterface* GetMainWindow();
+FUNCTION_PREFIX bool OpenMainMenu();
+FUNCTION_PREFIX bool CloseMainMenu();
 FUNCTION_PREFIX void SetHotkeyEnabled(bool enabled);
 FUNCTION_PREFIX bool IsHotkeyEnabled();

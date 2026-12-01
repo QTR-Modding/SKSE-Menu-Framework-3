@@ -121,6 +121,29 @@ uint32_t GetMenuFrameworkAPIVersion() { return MENU_FRAMEWORK_API_VERSION; }
 
 WindowInterface* GetMainWindow() { return WindowManager::MainInterface; }
 
+bool OpenMainMenu() {
+    const auto main = WindowManager::MainInterface;
+    if (!main) {
+        return false;
+    }
+    if (!main->IsOpen.load()) {
+        WindowManager::Open();
+    }
+    return true;
+}
+
+bool CloseMainMenu() {
+    const auto main = WindowManager::MainInterface;
+    const auto config = WindowManager::ConfigInterface;
+    if (!main || !config) {
+        return false;
+    }
+    if (main->IsOpen.load() || config->IsOpen.load()) {
+        WindowManager::Close();
+    }
+    return true;
+}
+
 void SetHotkeyEnabled(bool enabled) { UI::Renderer::hotkeyEnabled.store(enabled); }
 
 bool IsHotkeyEnabled() { return UI::Renderer::hotkeyEnabled.load(); }

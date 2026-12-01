@@ -12,6 +12,15 @@ https://github.com/QTR-Modding/SKSE-Menu-Framework-3-API
 
 Mods using the old header should be fully compatible; however, if you want to use the new features, you need to update the [header file](https://github.com/QTR-Modding/SKSE-Menu-Framework-3/blob/master/resources/SKSEMenuFramework.h)
 
+## Main menu control
+
+`SKSEMenuFramework::OpenMainMenu()` and `SKSEMenuFramework::CloseMainMenu()` use
+the Framework's normal open and close events without sending hotkey input.
+Closing also closes the Framework's settings window, just like native close.
+
+Call these on the game thread after the Framework has initialized. They return
+`true` when the request is accepted, even if the menu was already in that state,
+and `false` if the menu is not ready or the installed DLL lacks the export.
 
 # New features 3.4
 

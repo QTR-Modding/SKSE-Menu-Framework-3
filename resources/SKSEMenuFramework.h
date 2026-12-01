@@ -77,6 +77,7 @@ namespace SKSEMenuFramework {
         using AddWindowFunction = Model::WindowInterface* (*)(RenderFunction);
         using AddWindowWithViewFunction = Model::WindowInterface* (*)(RenderFunction, const char*);
         using GetMainWindowFunction = Model::WindowInterface* (*)();
+        using MainMenuControlFunction = bool (*)();
         using AddSectionItemFunction = void (*)(const char* path, RenderFunction rendererFunction);
         using RenameSectionFunction = bool (*)(const char* path, const char* newName);
         using DeleteSectionFunction = bool (*)(const char* path);
@@ -213,6 +214,14 @@ namespace SKSEMenuFramework {
             return result;
         }
         return nullptr;
+    }
+    inline bool OpenMainMenu() {
+        const auto func = Model::Internal::GetFunction<Model::MainMenuControlFunction>("OpenMainMenu");
+        return func && func();
+    }
+    inline bool CloseMainMenu() {
+        const auto func = Model::Internal::GetFunction<Model::MainMenuControlFunction>("CloseMainMenu");
+        return func && func();
     }
     inline void SetHotkeyEnabled(bool enabled) {
         static auto func = Model::Internal::GetFunction<Model::SetHotkeyEnabledFunction>("SetHotkeyEnabled");

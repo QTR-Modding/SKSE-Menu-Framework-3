@@ -18,9 +18,12 @@ Mods using the old header should be fully compatible; however, if you want to us
 the Framework's normal open and close events without sending hotkey input.
 Closing also closes the Framework's settings window, just like native close.
 
-Call these on the game thread after the Framework has initialized. They return
-`true` when the request is accepted, even if the menu was already in that state,
-and `false` if the menu is not ready or the installed DLL lacks the export.
+Call these on the game thread. They return `true` when the request is accepted,
+even if the menu was already in that state. Opening requires a ready renderer.
+Closing can also release an already-open Framework window while the renderer is
+unavailable. A missing export or an unready menu returns `false`.
+If a listener requests another transition during an open or close event, all
+listeners receive the current event before the framework applies that request.
 
 # New features 3.4
 

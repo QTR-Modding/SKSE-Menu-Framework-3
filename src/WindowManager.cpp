@@ -1,6 +1,46 @@
 #include "WindowManager.h"
 #include "Event.h"
 #include "Input.h"
+#include "Renderer.h"
+
+#include <deque>
+#include <mutex>
+
+namespace {
+    std::mutex menuTransitionMutex;
+    std::deque<bool> pendingMenuStates;
+    std::atomic_flag processingMenuTransitions{};
+
+    void RequestMenuState(bool open) {
+        {
+            std::scoped_lock lock(menuTransitionMutex);
+            if (pendingMenuStates.empty() || pendingMenuStates.back() != open) {
+                pendingMenuStates.push_back(open);
+            }
+        }
+        WindowManager::ProcessPendingMenuTransitions();
+    }
+
+    void ApplyMenuState(bool open) {
+        const auto main = WindowManager::MainInterface;
+        const auto config = WindowManager::ConfigInterface;
+        if (open) {
+            if (!main->IsOpen.exchange(true)) {
+                Event::DispatchEvent(Event::kOpenMenu);
+            }
+            return;
+        }
+
+        const bool configWasOpen = config->IsOpen.exchange(false);
+        const bool mainWasOpen = main->IsOpen.exchange(false);
+        if (mainWasOpen || configWasOpen) {
+            UI::keyBindingCapture.Reset();
+            main->BlockUserInput = true;
+            config->BlockUserInput = true;
+            Event::DispatchEvent(Event::kCloseMenu);
+        }
+    }
+}
 
 Window::Window() {
 	Interface = new WindowInterface();
@@ -34,18 +74,33 @@ bool WindowManager::ConsumeBlockingWindowOpened() {
     return blockingWindowOpened;
 }
 
-void WindowManager::Close() {
-    UI::keyBindingCapture.Reset();
-    WindowManager::MainInterface->BlockUserInput = true;
-    WindowManager::ConfigInterface->BlockUserInput = true;
-    const bool configWasOpen = ConfigInterface->IsOpen.exchange(false);
-    const bool mainWasOpen = MainInterface->IsOpen.exchange(false);
-    if (mainWasOpen || configWasOpen) {
-        Event::DispatchEvent(Event::EventType::kCloseMenu);
+bool WindowManager::Close() {
+    if (!MainInterface || !ConfigInterface) return false;
+    if (!UI::Renderer::initialized.load() && !MainInterface->IsOpen.load() && !ConfigInterface->IsOpen.load()) {
+        return false;
     }
+    RequestMenuState(false);
+    return true;
 }
 
-void WindowManager::Open() {
-    MainInterface->IsOpen = true;
-    Event::DispatchEvent(Event::EventType::kOpenMenu);
+bool WindowManager::Open() {
+    if (!UI::Renderer::initialized.load() || !MainInterface || !ConfigInterface) return false;
+    RequestMenuState(true);
+    return true;
+}
+
+void WindowManager::ProcessPendingMenuTransitions() {
+    if (processingMenuTransitions.test_and_set()) return;
+    const SKSE::stl::scope_exit finish([] { processingMenuTransitions.clear(); });
+    constexpr unsigned maxTransitionsPerPass = 16;
+    for (unsigned i = 0; i < maxTransitionsPerPass; ++i) {
+        bool open;
+        {
+            std::scoped_lock lock(menuTransitionMutex);
+            if (pendingMenuStates.empty()) return;
+            open = pendingMenuStates.front();
+            pendingMenuStates.pop_front();
+        }
+        ApplyMenuState(open);
+    }
 }

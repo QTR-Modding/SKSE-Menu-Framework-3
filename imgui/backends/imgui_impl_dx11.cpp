@@ -41,6 +41,7 @@
 
 // DirectX
 #include <stdio.h>
+#include <d3d10.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #ifdef _MSC_VER
@@ -132,6 +133,8 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
         return;
 
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    if (!bd || !bd->pFontSampler)
+        return;
     ID3D11DeviceContext* ctx = bd->pd3dDeviceContext;
 
     // Create and grow vertex/index buffers if needed
@@ -314,76 +317,73 @@ void ImGui_ImplDX11_RenderDrawData(ImDrawData* draw_data)
     ctx->IASetInputLayout(old.InputLayout); if (old.InputLayout) old.InputLayout->Release();
 }
 
-static void ImGui_ImplDX11_CreateFontsTexture()
+int ImGui_ImplDX11_GetMaxTextureSize()
 {
-    // Build texture atlas
-    ImGuiIO& io = ImGui::GetIO();
     ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
-    unsigned char* pixels;
-    int width, height;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
-
-    // Upload texture to graphics system
-    {
-        D3D11_TEXTURE2D_DESC desc;
-        ZeroMemory(&desc, sizeof(desc));
-        desc.Width = width;
-        desc.Height = height;
-        desc.MipLevels = 1;
-        desc.ArraySize = 1;
-        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        desc.Usage = D3D11_USAGE_DEFAULT;
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-        desc.CPUAccessFlags = 0;
-
-        ID3D11Texture2D* pTexture = nullptr;
-        D3D11_SUBRESOURCE_DATA subResource;
-        subResource.pSysMem = pixels;
-        subResource.SysMemPitch = desc.Width * 4;
-        subResource.SysMemSlicePitch = 0;
-        bd->pd3dDevice->CreateTexture2D(&desc, &subResource, &pTexture);
-        IM_ASSERT(pTexture != nullptr);
-
-        // Create texture view
-        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc;
-        ZeroMemory(&srvDesc, sizeof(srvDesc));
-        srvDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-        srvDesc.Texture2D.MipLevels = desc.MipLevels;
-        srvDesc.Texture2D.MostDetailedMip = 0;
-        bd->pd3dDevice->CreateShaderResourceView(pTexture, &srvDesc, &bd->pFontTextureView);
-        pTexture->Release();
-    }
-
-    // Store our identifier
-    io.Fonts->SetTexID((ImTextureID)bd->pFontTextureView);
-
-    // Create texture sampler
-    // (Bilinear sampling is required by default. Set 'io.Fonts->Flags |= ImFontAtlasFlags_NoBakedLines' or 'style.AntiAliasedLinesUseTex = false' to allow point/nearest sampling)
-    {
-        D3D11_SAMPLER_DESC desc;
-        ZeroMemory(&desc, sizeof(desc));
-        desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
-        desc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
-        desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
-        desc.MipLODBias = 0.f;
-        desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
-        desc.MinLOD = 0.f;
-        desc.MaxLOD = 0.f;
-        bd->pd3dDevice->CreateSamplerState(&desc, &bd->pFontSampler);
-    }
+    if (!bd || !bd->pd3dDevice)
+        return 0;
+    const D3D_FEATURE_LEVEL level = bd->pd3dDevice->GetFeatureLevel();
+    if (level >= D3D_FEATURE_LEVEL_11_0)
+        return D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    if (level >= D3D_FEATURE_LEVEL_10_0)
+        return D3D10_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    if (level >= D3D_FEATURE_LEVEL_9_3)
+        return D3D_FL9_3_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    return D3D_FL9_1_REQ_TEXTURE2D_U_OR_V_DIMENSION;
 }
 
-bool    ImGui_ImplDX11_CreateDeviceObjects()
+bool ImGui_ImplDX11_CreateFontsTexture(ImFontAtlas* atlas)
 {
-    ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
-    if (!bd->pd3dDevice)
+    const int maxSize = ImGui_ImplDX11_GetMaxTextureSize();
+    if (!atlas || maxSize == 0)
         return false;
-    if (bd->pFontSampler)
-        ImGui_ImplDX11_InvalidateDeviceObjects();
+    if (!atlas->TexPixelsRGBA32 && !atlas->TexPixelsAlpha8 && !atlas->Build(maxSize))
+        return false;
+    if (atlas->TexWidth <= 0 || atlas->TexWidth > maxSize || atlas->TexHeight <= 0 || atlas->TexHeight > maxSize)
+        return false;
 
+    unsigned char* pixels = nullptr;
+    atlas->GetTexDataAsRGBA32(&pixels, nullptr, nullptr);
+    if (!pixels)
+        return false;
+
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = atlas->TexWidth;
+    desc.Height = atlas->TexHeight;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    D3D11_SUBRESOURCE_DATA subResource = {};
+    subResource.pSysMem = pixels;
+    subResource.SysMemPitch = desc.Width * 4;
+    ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    ID3D11Texture2D* texture = nullptr;
+    if (FAILED(bd->pd3dDevice->CreateTexture2D(&desc, &subResource, &texture)) || !texture)
+        return false;
+
+    ID3D11ShaderResourceView* view = nullptr;
+    const HRESULT result = bd->pd3dDevice->CreateShaderResourceView(texture, nullptr, &view);
+    texture->Release();
+    if (FAILED(result) || !view)
+        return false;
+    if (bd->pFontTextureView)
+    {
+        ImFontAtlas* current = ImGui::GetIO().Fonts;
+        if (current != atlas && current->TexID == (ImTextureID)bd->pFontTextureView)
+            current->SetTexID(0);
+        bd->pFontTextureView->Release();
+    }
+    bd->pFontTextureView = view;
+    atlas->SetTexID((ImTextureID)view);
+    return true;
+}
+
+static bool ImGui_ImplDX11_CreatePipelineObjects(ImGui_ImplDX11_Data* bd)
+{
     // By using D3DCompile() from <d3dcompiler.h> / d3dcompiler.lib, we introduce a dependency to a given version of d3dcompiler_XX.dll (see D3DCOMPILER_DLL_A)
     // If you would like to use this DX11 sample code but remove this dependency you can:
     //  1) compile once, save the compiled shader blobs into a file or source code and pass them to CreateVertexShader()/CreatePixelShader() [preferred solution]
@@ -451,7 +451,8 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
             desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             desc.MiscFlags = 0;
-            bd->pd3dDevice->CreateBuffer(&desc, nullptr, &bd->pVertexConstantBuffer);
+            if (FAILED(bd->pd3dDevice->CreateBuffer(&desc, nullptr, &bd->pVertexConstantBuffer)))
+                return false;
         }
     }
 
@@ -497,7 +498,8 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
         desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
         desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
         desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
-        bd->pd3dDevice->CreateBlendState(&desc, &bd->pBlendState);
+        if (FAILED(bd->pd3dDevice->CreateBlendState(&desc, &bd->pBlendState)))
+            return false;
     }
 
     // Create the rasterizer state
@@ -508,7 +510,8 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
         desc.CullMode = D3D11_CULL_NONE;
         desc.ScissorEnable = true;
         desc.DepthClipEnable = true;
-        bd->pd3dDevice->CreateRasterizerState(&desc, &bd->pRasterizerState);
+        if (FAILED(bd->pd3dDevice->CreateRasterizerState(&desc, &bd->pRasterizerState)))
+            return false;
     }
 
     // Create depth-stencil State
@@ -522,12 +525,31 @@ bool    ImGui_ImplDX11_CreateDeviceObjects()
         desc.FrontFace.StencilFailOp = desc.FrontFace.StencilDepthFailOp = desc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
         desc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
         desc.BackFace = desc.FrontFace;
-        bd->pd3dDevice->CreateDepthStencilState(&desc, &bd->pDepthStencilState);
+        if (FAILED(bd->pd3dDevice->CreateDepthStencilState(&desc, &bd->pDepthStencilState)))
+            return false;
     }
 
-    ImGui_ImplDX11_CreateFontsTexture();
+    D3D11_SAMPLER_DESC desc = {};
+    desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+    desc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+    desc.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    desc.ComparisonFunc = D3D11_COMPARISON_ALWAYS;
+    return SUCCEEDED(bd->pd3dDevice->CreateSamplerState(&desc, &bd->pFontSampler));
+}
 
-    return true;
+bool ImGui_ImplDX11_CreateDeviceObjects()
+{
+    ImGui_ImplDX11_Data* bd = ImGui_ImplDX11_GetBackendData();
+    if (!bd || !bd->pd3dDevice)
+        return false;
+    if (bd->pFontSampler)
+        ImGui_ImplDX11_InvalidateDeviceObjects();
+    if (ImGui_ImplDX11_CreatePipelineObjects(bd) &&
+        (bd->pFontTextureView || ImGui_ImplDX11_CreateFontsTexture(ImGui::GetIO().Fonts)))
+        return true;
+    ImGui_ImplDX11_InvalidateDeviceObjects();
+    return false;
 }
 
 void    ImGui_ImplDX11_InvalidateDeviceObjects()
@@ -554,6 +576,22 @@ bool    ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_co
     ImGuiIO& io = ImGui::GetIO();
     IMGUI_CHECKVERSION();
     IM_ASSERT(io.BackendRendererUserData == nullptr && "Already initialized a renderer backend!");
+    if (!device || !device_context)
+        return false;
+
+    IDXGIDevice* dxgiDevice = nullptr;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))))
+        return false;
+    IDXGIAdapter* adapter = nullptr;
+    const HRESULT adapterResult = dxgiDevice->GetParent(IID_PPV_ARGS(&adapter));
+    dxgiDevice->Release();
+    if (FAILED(adapterResult))
+        return false;
+    IDXGIFactory* factory = nullptr;
+    const HRESULT factoryResult = adapter->GetParent(IID_PPV_ARGS(&factory));
+    adapter->Release();
+    if (FAILED(factoryResult))
+        return false;
 
     // Setup backend capabilities flags
     ImGui_ImplDX11_Data* bd = IM_NEW(ImGui_ImplDX11_Data)();
@@ -562,21 +600,9 @@ bool    ImGui_ImplDX11_Init(ID3D11Device* device, ID3D11DeviceContext* device_co
     io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;  // We can honor the ImDrawCmd::VtxOffset field, allowing for large meshes.
     io.BackendFlags |= ImGuiBackendFlags_RendererHasViewports;  // We can create multi-viewports on the Renderer side (optional)
 
-    // Get factory from device
-    IDXGIDevice* pDXGIDevice = nullptr;
-    IDXGIAdapter* pDXGIAdapter = nullptr;
-    IDXGIFactory* pFactory = nullptr;
-
-    if (device->QueryInterface(IID_PPV_ARGS(&pDXGIDevice)) == S_OK)
-        if (pDXGIDevice->GetParent(IID_PPV_ARGS(&pDXGIAdapter)) == S_OK)
-            if (pDXGIAdapter->GetParent(IID_PPV_ARGS(&pFactory)) == S_OK)
-            {
-                bd->pd3dDevice = device;
-                bd->pd3dDeviceContext = device_context;
-                bd->pFactory = pFactory;
-            }
-    if (pDXGIDevice) pDXGIDevice->Release();
-    if (pDXGIAdapter) pDXGIAdapter->Release();
+    bd->pd3dDevice = device;
+    bd->pd3dDeviceContext = device_context;
+    bd->pFactory = factory;
     bd->pd3dDevice->AddRef();
     bd->pd3dDeviceContext->AddRef();
 

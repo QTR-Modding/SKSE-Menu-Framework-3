@@ -51,6 +51,7 @@
   "Settings.FreezeTime": "Freeze Time",
   "Settings.BlurBackground": "Blur Background",
   "Settings.Font": "Font:",
+  "Settings.Font.LoadFailed": "The requested fonts could not be loaded. Try a smaller size or fewer glyph ranges.",
   "Settings.GlyphLanguage.Default": "Default / Latin",
   "Settings.GlyphLanguage.Chinese": "Chinese",
   "Settings.GlyphLanguage.Japanese": "Japanese",

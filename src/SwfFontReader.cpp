@@ -1106,6 +1106,7 @@ namespace SwfFontReader {
                 if (supplemental != parsedFonts.end()) {
                     font.supplementalName = supplemental->tagName;
                     font.supplementalLanguage = supplemental->supplementalLanguage;
+                    font.matchSupplementalEmSize = font.supplementalLanguage == SupplementalGlyphLanguage::Japanese;
                     font.supplementalTrueTypeData =
                         BuildTrueType(std::move(*supplemental), font.supplementalLineExtent);
                     if (font.supplementalTrueTypeData.empty()) {
@@ -1239,6 +1240,7 @@ namespace SwfFontReader {
                         font.supplementalName = faceName;
                         font.supplementalTrueTypeData = mapped->trueTypeData;
                         font.supplementalLineExtent = mapped->lineExtent;
+                        font.matchSupplementalEmSize = supplementalLanguage == SupplementalGlyphLanguage::Japanese;
                         font.supplementalLanguage = language == "CN" ? SupplementalGlyphLanguage::Chinese
                                                     : language == "JA" ? SupplementalGlyphLanguage::Japanese
                                                                        : SupplementalGlyphLanguage::Configured;

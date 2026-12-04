@@ -1733,9 +1733,9 @@ void UI::RenderConfigWindow() {
         if (ImGui::BeginCombo("##PrimaryFont", fonts.defaultFontName.c_str())) {
             for (const auto& name : fonts.textFontNames) {
                 const bool isSelected = ImStricmp(name.c_str(), fonts.defaultFontName.c_str()) == 0;
-                if (ImGui::Selectable(name.c_str(), isSelected) && ImStricmp(name.c_str(), Config::PrimaryFont.c_str()) != 0) {
+                if (ImGui::Selectable(name.c_str(), isSelected) &&
+                    (Config::FontLoadFailed || ImStricmp(name.c_str(), Config::PrimaryFont.c_str()) != 0)) {
                     Config::PrimaryFont = name;
-                    Config::Save();
                     FontManager::RequestAtlasRebuild();
                 }
                 if (isSelected) {
@@ -1769,7 +1769,6 @@ void UI::RenderConfigWindow() {
                 const bool isSelected = language == selectedGlyphLanguage;
                 if (ImGui::Selectable(Translations::Get(glyphLanguageKeys[index]), isSelected) && !isSelected) {
                     Config::SetGlyphLanguage(language);
-                    Config::Save();
                     FontManager::RequestAtlasRebuild();
                 }
                 if (isSelected) {
@@ -1803,7 +1802,6 @@ void UI::RenderConfigWindow() {
             if (cancel || apply) {
                 if (apply && !cancel && pendingGlyphRanges != Config::GetGlyphRangeSelection()) {
                     Config::SetGlyphRangeSelection(pendingGlyphRanges);
-                    Config::Save();
                     FontManager::RequestAtlasRebuild();
                 }
                 ImGui::CloseCurrentPopup();
@@ -1811,18 +1809,23 @@ void UI::RenderConfigWindow() {
             ImGui::EndPopup();
         }
 
-        static float pendingFontSize = Config::FontSizeMedium;
+        static std::optional<float> pendingFontSize;
+        float editedFontSize = pendingFontSize.value_or(Config::FontSizeMedium);
         const auto fontSizeLabel = std::format("{} ({:g}-{:g}):", Translations::Get("Settings.FontSize"),
             Config::MinFontSize, Config::MaxFontSize);
         ImGui::TextUnformatted(fontSizeLabel.c_str());
-        ImGui::InputFloat("##FontSize", &pendingFontSize, 1.0f, 4.0f, "%.1f");
-        if (pendingFontSize != Config::FontSizeMedium) {
-            if (ImGui::Button(Translations::Get("Settings.FontSize.Apply"))) {
-                Config::FontSizeMedium = Config::NormalizeFontSize(pendingFontSize);
-                pendingFontSize = Config::FontSizeMedium;
-                Config::Save();
-                FontManager::RequestAtlasRebuild();
-            }
+        ImGui::InputFloat("##FontSize", &editedFontSize, 1.0f, 4.0f, "%.1f");
+        if (editedFontSize == Config::FontSizeMedium) {
+            pendingFontSize.reset();
+        } else if (ImGui::Button(Translations::Get("Settings.FontSize.Apply"))) {
+            Config::FontSizeMedium = Config::NormalizeFontSize(editedFontSize);
+            pendingFontSize.reset();
+            FontManager::RequestAtlasRebuild();
+        } else {
+            pendingFontSize = editedFontSize;
+        }
+        if (Config::FontLoadFailed) {
+            ImGui::TextWrapped("%s", Translations::Get("Settings.Font.LoadFailed"));
         }
 
         RenderToggleSettings("KeyboardToggleSettings", RE::INPUT_DEVICE::kKeyboard);

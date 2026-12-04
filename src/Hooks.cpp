@@ -1,5 +1,8 @@
 #include "Hooks.h"
+#include <exception>
 #include <format>
+#include <utility>
+#include "Config.h"
 #include "Renderer.h"
 #include "UI.h"
 #include "FontManager.h"
@@ -20,6 +23,69 @@ namespace {
     // desktop (no helper) this stays unconnected and the normal flat path runs.
     ImGuiVRHelperPluginAPI::Client g_vrHelper;
     HWND g_outputWindow = nullptr;
+
+    bool InstallFontAtlas(ImFontAtlas& atlas, FontContainer& fonts, int maxTextureSize) {
+        auto& activeFonts = FontManager::fontSizes["Default"];
+        auto settings = Config::GetFontSettings();
+        if (!fonts.defaultFont || !atlas.Build(maxTextureSize)) {
+            logger::warn("Font atlas could not be built within the device limit of {} pixels.", maxTextureSize);
+            return false;
+        }
+        if (!ImGui_ImplDX11_CreateFontsTexture(&atlas)) {
+            logger::warn("Could not upload the {} x {} font atlas.", atlas.TexWidth, atlas.TexHeight);
+            return false;
+        }
+
+        if (atlas.TexPixelsAlpha8 && !atlas.TexPixelsUseColors) {
+            ImGui::MemFree(atlas.TexPixelsRGBA32);
+            atlas.TexPixelsRGBA32 = nullptr;
+        }
+        auto& io = ImGui::GetIO();
+        io.Fonts->SwapContents(atlas);
+        activeFonts = std::move(fonts);
+        io.FontDefault = activeFonts.defaultFont;
+        ImGui::SetCurrentFont(io.FontDefault);
+        Config::RecordAppliedFontSettings(std::move(settings), activeFonts.usingFallbackAtlas);
+        return true;
+    }
+
+    bool ApplyFontSettings(bool startup) {
+        const int maxTextureSize = ImGui_ImplDX11_GetMaxTextureSize();
+        if (maxTextureSize <= 0) {
+            logger::error("Cannot determine the device's font texture limit.");
+            return false;
+        }
+
+        std::vector<std::string> availableFontNames;
+        try {
+            ImFontAtlas atlas;
+            const auto active = ImGui::GetIO().Fonts;
+            atlas.Flags = active->Flags & ~ImFontAtlasFlags_NoPowerOfTwoHeight;
+            atlas.TexGlyphPadding = active->TexGlyphPadding;
+            atlas.FontBuilderIO = active->FontBuilderIO;
+            atlas.FontBuilderFlags = active->FontBuilderFlags;
+            auto fonts = FontManager::LoadFonts(atlas, Config::FontSizeMedium, maxTextureSize);
+            if (InstallFontAtlas(atlas, fonts, maxTextureSize)) {
+                return true;
+            }
+            availableFontNames = std::move(fonts.textFontNames);
+        } catch (const std::exception& error) {
+            logger::error("Could not load configured fonts: {}", error.what());
+        }
+
+        if (!startup) {
+            return false;
+        }
+        logger::warn("Trying the built-in font after the configured atlas failed.");
+        try {
+            ImFontAtlas atlas;
+            auto fonts = FontManager::LoadFallbackFonts(atlas, std::move(availableFontNames));
+            return InstallFontAtlas(atlas, fonts, maxTextureSize);
+        } catch (const std::exception& error) {
+            logger::error("Could not load the built-in font: {}", error.what());
+        }
+        return false;
+    }
 
     void SyncImGuiGamepadAvailability() {
         ImGuiIO& io = ImGui::GetIO();
@@ -152,6 +218,10 @@ RE::InputEvent** RemoveNonPrintScreenInputs(RE::InputEvent** a_event) {
 
 void Hooks::ProcessInputQueueHook::thunk(RE::BSTEventSource<RE::InputEvent*>* a_dispatcher,
                                       RE::InputEvent* const* a_event) {
+    if (!UI::Renderer::initialized.load()) {
+        originalFunction(a_dispatcher, a_event);
+        return;
+    }
     UI::UpdateActiveInputDevice(a_event);
     if (UI::keyBindingCapture.Process(a_event)) {
         UI::TranslateInputEvent(a_event, !UI::keyBindingCapture.IsConfirming());
@@ -211,6 +281,10 @@ void Hooks::D3DInitHook::thunk() {
     }
     const auto device = reinterpret_cast<ID3D11Device*>(data.forwarder);
     const auto context = reinterpret_cast<ID3D11DeviceContext*>(data.context);
+    if (!device || !context) {
+        logger::error("Could not initialize the menu without a D3D11 device and context.");
+        return;
+    }
 
     TextureLoader::Init(device, context);
 
@@ -228,34 +302,36 @@ void Hooks::D3DInitHook::thunk() {
 
     if (!ImGui_ImplWin32_Init(desc.OutputWindow)) {
         SKSE::log::error("ImGui initialization failed (Win32)");
+        ImGui::DestroyContext();
         return;
     }
 
     if (!ImGui_ImplDX11_Init(device, context)) {
         SKSE::log::error("ImGui initialization failed (DX11)");
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+        return;
+    }
+
+    Config::LoadStyle();
+    if (!ApplyFontSettings(true) || !ImGui_ImplDX11_CreateDeviceObjects()) {
+        logger::error("The menu renderer could not create its startup resources.");
+        ImGui_ImplDX11_Shutdown();
+        ImGui_ImplWin32_Shutdown();
+        ImGui::DestroyContext();
+        FontManager::fontSizes.clear();
         return;
     }
 
     g_outputWindow = desc.OutputWindow;
-    UI::Renderer::initialized.store(true);
-
-    SKSE::log::info("ImGui initialized.");
-
     WndProcHook::func = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrA(desc.OutputWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(WndProcHook::thunk)));
     if (!WndProcHook::func) {
         SKSE::log::error("SetWindowLongPtrA failed!");
     }
 
-    Config::LoadStyle();
-
-    auto regular = FontManager::LoadFonts(io, Config::FontSizeMedium);
-    io.FontDefault = regular.defaultFont;
-
-    FontManager::fontSizes["Default"] = regular;
-
-    io.Fonts->Build();
-
+    UI::Renderer::initialized.store(true);
+    SKSE::log::info("ImGui initialized.");
     logger::debug("[D3DInitHook] FINISH");
 }
 
@@ -264,6 +340,15 @@ void Render() {
         return;
     }
 
+    if (FontManager::ConsumeAtlasRebuildRequest()) {
+        if (ApplyFontSettings(false)) {
+            Config::Save();
+        } else {
+            Config::RestoreAppliedFontSettings();
+            logger::warn("Kept the previous font atlas and settings.");
+        }
+    }
+    WindowManager::ProcessPendingMenuTransitions();
     Event::DispatchEvent(Event::EventType::kBeforeRender);
 
     // VR overlay helper. When connected, Update() reconciles our menu-open state
@@ -348,23 +433,6 @@ void Render() {
     // RenderFrame hides that branch, so we never paint a second copy into the
     // game's kHUDMENU (which Skyrim VR would wrap onto its curved HUD).
     g_vrHelper.RenderFrame();
-
-    if (FontManager::ConsumeAtlasRebuildRequest()) {
-        auto& io = ImGui::GetIO();
-        ImGui_ImplDX11_InvalidateDeviceObjects();
-        io.Fonts->Clear();
-        FontManager::fontSizes.clear();
-
-        auto regular = FontManager::LoadFonts(io, Config::FontSizeMedium);
-        io.FontDefault = regular.defaultFont;
-        FontManager::fontSizes["Default"] = std::move(regular);
-
-        if (!io.Fonts->Build()) {
-            logger::error("Failed to rebuild the font atlas for font size {}.", Config::FontSizeMedium);
-        } else if (!ImGui_ImplDX11_CreateDeviceObjects()) {
-            logger::error("Failed to recreate ImGui device objects after rebuilding the font atlas.");
-        }
-    }
 
     Event::DispatchEvent(Event::EventType::kAfterRender);
 }

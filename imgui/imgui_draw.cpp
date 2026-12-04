@@ -2449,6 +2449,39 @@ void    ImFontAtlas::Clear()
     ClearFonts();
 }
 
+void    ImFontAtlas::SwapContents(ImFontAtlas& other)
+{
+    IM_ASSERT(!Locked && !other.Locked);
+    ImSwap(Flags, other.Flags);
+    ImSwap(TexID, other.TexID);
+    ImSwap(TexDesiredWidth, other.TexDesiredWidth);
+    ImSwap(TexGlyphPadding, other.TexGlyphPadding);
+    ImSwap(TexReady, other.TexReady);
+    ImSwap(TexPixelsUseColors, other.TexPixelsUseColors);
+    ImSwap(TexPixelsAlpha8, other.TexPixelsAlpha8);
+    ImSwap(TexPixelsRGBA32, other.TexPixelsRGBA32);
+    ImSwap(TexWidth, other.TexWidth);
+    ImSwap(TexHeight, other.TexHeight);
+    ImSwap(TexUvScale, other.TexUvScale);
+    ImSwap(TexUvWhitePixel, other.TexUvWhitePixel);
+    Fonts.swap(other.Fonts);
+    CustomRects.swap(other.CustomRects);
+    ConfigData.swap(other.ConfigData);
+    for (int i = 0; i < IM_ARRAYSIZE(TexUvLines); i++)
+        ImSwap(TexUvLines[i], other.TexUvLines[i]);
+    ImSwap(FontBuilderIO, other.FontBuilderIO);
+    ImSwap(FontBuilderFlags, other.FontBuilderFlags);
+    ImSwap(PackIdMouseCursors, other.PackIdMouseCursors);
+    ImSwap(PackIdLines, other.PackIdLines);
+
+    for (ImFont* font : Fonts)
+        if (font->IsLoaded())
+            font->ContainerAtlas = this;
+    for (ImFont* font : other.Fonts)
+        if (font->IsLoaded())
+            font->ContainerAtlas = &other;
+}
+
 void    ImFontAtlas::GetTexDataAsAlpha8(unsigned char** out_pixels, int* out_width, int* out_height, int* out_bytes_per_pixel)
 {
     // Build atlas on demand
@@ -2472,10 +2505,13 @@ void    ImFontAtlas::GetTexDataAsRGBA32(unsigned char** out_pixels, int* out_wid
         if (pixels)
         {
             TexPixelsRGBA32 = (unsigned int*)IM_ALLOC((size_t)TexWidth * (size_t)TexHeight * 4);
-            const unsigned char* src = pixels;
-            unsigned int* dst = TexPixelsRGBA32;
-            for (int n = TexWidth * TexHeight; n > 0; n--)
-                *dst++ = IM_COL32(255, 255, 255, (unsigned int)(*src++));
+            if (TexPixelsRGBA32)
+            {
+                const unsigned char* src = pixels;
+                unsigned int* dst = TexPixelsRGBA32;
+                for (size_t n = (size_t)TexWidth * (size_t)TexHeight; n > 0; n--)
+                    *dst++ = IM_COL32(255, 255, 255, (unsigned int)(*src++));
+            }
         }
     }
 
@@ -2674,20 +2710,26 @@ bool ImFontAtlas::GetMouseCursorTexData(ImGuiMouseCursor cursor_type, ImVec2* ou
     return true;
 }
 
-bool    ImFontAtlas::Build()
+#ifdef IMGUI_ENABLE_STB_TRUETYPE
+static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas, int max_texture_size);
+#endif
+
+static bool ImFontAtlasBuild(ImFontAtlas* atlas, int max_texture_size)
 {
-    IM_ASSERT(!Locked && "Cannot modify a locked ImFontAtlas between NewFrame() and EndFrame/Render()!");
+    IM_ASSERT(!atlas->Locked && "Cannot modify a locked ImFontAtlas between NewFrame() and EndFrame/Render()!");
+    if (max_texture_size > 0 && (atlas->TexDesiredWidth < 0 || atlas->TexDesiredWidth > max_texture_size))
+        return false;
 
     // Default font is none are specified
-    if (ConfigData.Size == 0)
-        AddFontDefault();
+    if (atlas->ConfigData.Size == 0)
+        atlas->AddFontDefault();
 
     // Select builder
     // - Note that we do not reassign to atlas->FontBuilderIO, since it is likely to point to static data which
     //   may mess with some hot-reloading schemes. If you need to assign to this (for dynamic selection) AND are
     //   using a hot-reloading scheme that messes up static data, store your own instance of ImFontBuilderIO somewhere
     //   and point to it instead of pointing directly to return value of the GetBuilderXXX functions.
-    const ImFontBuilderIO* builder_io = FontBuilderIO;
+    const ImFontBuilderIO* builder_io = atlas->FontBuilderIO;
     if (builder_io == NULL)
     {
 #ifdef IMGUI_ENABLE_FREETYPE
@@ -2700,7 +2742,24 @@ bool    ImFontAtlas::Build()
     }
 
     // Build
-    return builder_io->FontBuilder_Build(this);
+#ifdef IMGUI_ENABLE_STB_TRUETYPE
+    if (max_texture_size > 0 && builder_io == ImFontAtlasGetBuilderForStbTruetype())
+        return ImFontAtlasBuildWithStbTruetype(atlas, max_texture_size);
+#endif
+    if (!builder_io->FontBuilder_Build(atlas))
+        return false;
+    return max_texture_size == 0 || (atlas->TexWidth > 0 && atlas->TexWidth <= max_texture_size &&
+                                     atlas->TexHeight > 0 && atlas->TexHeight <= max_texture_size);
+}
+
+bool ImFontAtlas::Build()
+{
+    return ImFontAtlasBuild(this, 0);
+}
+
+bool ImFontAtlas::Build(int max_texture_size)
+{
+    return max_texture_size > 0 && ImFontAtlasBuild(this, max_texture_size);
 }
 
 void    ImFontAtlasBuildMultiplyCalcLookupTable(unsigned char out_table[256], float in_brighten_factor)
@@ -2759,10 +2818,16 @@ static void UnpackBitVectorToFlatIndexList(const ImBitVector* in, ImVector<int>*
                     out->push_back((int)(((it - it_begin) << 5) + bit_n));
 }
 
-static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
+static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas, int max_texture_size)
 {
     IM_ASSERT(atlas->ConfigData.Size > 0);
 
+    if (max_texture_size > 0)
+    {
+        for (const ImFontConfig& cfg : atlas->ConfigData)
+            if (!(cfg.SizePixels >= 1.0f && cfg.SizePixels < (float)INT_MAX))
+                return false;
+    }
     ImFontAtlasBuildInit(atlas);
 
     // Clear atlas
@@ -2870,7 +2935,15 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
     memset(buf_packedchars.Data, 0, (size_t)buf_packedchars.size_in_bytes());
 
     // 4. Gather glyphs sizes so we can pack them in our virtual canvas.
-    int total_surface = 0;
+    ImU64 total_surface = 0;
+    stbtt_pack_context spc = {};
+    auto fail_build = [&]()
+    {
+        if (spc.pack_info)
+            stbtt_PackEnd(&spc);
+        src_tmp_array.clear_destruct();
+        return false;
+    };
     int buf_rects_out_n = 0;
     int buf_packedchars_out_n = 0;
     for (int src_i = 0; src_i < src_tmp_array.Size; src_i++)
@@ -2896,6 +2969,8 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
 
         // Gather the sizes of all rectangles we will need to pack (this loop is based on stbtt_PackFontRangesGatherRects)
         const float scale = (cfg.SizePixels > 0.0f) ? stbtt_ScaleForPixelHeight(&src_tmp.FontInfo, cfg.SizePixels * cfg.RasterizerDensity) : stbtt_ScaleForMappingEmToPixels(&src_tmp.FontInfo, -cfg.SizePixels * cfg.RasterizerDensity);
+        if (max_texture_size > 0 && !(scale > 0.0f && scale * ImMax(cfg.OversampleH, cfg.OversampleV) < (float)(INT_MAX / 32768)))
+            return fail_build();
         const int padding = atlas->TexGlyphPadding;
         for (int glyph_i = 0; glyph_i < src_tmp.GlyphsList.Size; glyph_i++)
         {
@@ -2903,16 +2978,20 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
             const int glyph_index_in_font = stbtt_FindGlyphIndex(&src_tmp.FontInfo, src_tmp.GlyphsList[glyph_i]);
             IM_ASSERT(glyph_index_in_font != 0);
             stbtt_GetGlyphBitmapBoxSubpixel(&src_tmp.FontInfo, glyph_index_in_font, scale * cfg.OversampleH, scale * cfg.OversampleV, 0, 0, &x0, &y0, &x1, &y1);
-            src_tmp.Rects[glyph_i].w = (stbrp_coord)(x1 - x0 + padding + cfg.OversampleH - 1);
-            src_tmp.Rects[glyph_i].h = (stbrp_coord)(y1 - y0 + padding + cfg.OversampleV - 1);
-            total_surface += src_tmp.Rects[glyph_i].w * src_tmp.Rects[glyph_i].h;
+            const ImS64 width = (ImS64)x1 - x0 + padding + cfg.OversampleH - 1;
+            const ImS64 height = (ImS64)y1 - y0 + padding + cfg.OversampleV - 1;
+            if (max_texture_size > 0 && (width < 0 || width > max_texture_size || height < 0 || height > max_texture_size))
+                return fail_build();
+            src_tmp.Rects[glyph_i].w = (stbrp_coord)width;
+            src_tmp.Rects[glyph_i].h = (stbrp_coord)height;
+            total_surface += (ImU64)src_tmp.Rects[glyph_i].w * src_tmp.Rects[glyph_i].h;
         }
     }
 
     // We need a width for the skyline algorithm, any width!
     // The exact width doesn't really matter much, but some API/GPU have texture size limitations and increasing width can decrease height.
     // User can override TexDesiredWidth and TexGlyphPadding if they wish, otherwise we use a simple heuristic to select the width based on expected surface.
-    const int surface_sqrt = (int)ImSqrt((float)total_surface) + 1;
+    const int surface_sqrt = (int)ImMin(ImSqrt((float)total_surface), 4096.0f) + 1;
     atlas->TexHeight = 0;
     if (atlas->TexDesiredWidth > 0)
         atlas->TexWidth = atlas->TexDesiredWidth;
@@ -2921,10 +3000,19 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
 
     // 5. Start packing
     // Pack our extra data rectangles first, so it will be on the upper-left corner of our texture (UV will have small values).
-    const int TEX_HEIGHT_MAX = 1024 * 32;
-    stbtt_pack_context spc = {};
-    stbtt_PackBegin(&spc, NULL, atlas->TexWidth, TEX_HEIGHT_MAX, 0, atlas->TexGlyphPadding, NULL);
+    const int max_height = max_texture_size > 0 ? ImMin(max_texture_size, 32768) : 32768;
+    if (max_texture_size > 0 && atlas->TexDesiredWidth == 0)
+        atlas->TexWidth = ImMin(atlas->TexWidth, max_texture_size);
+    if (atlas->TexGlyphPadding < 0 || atlas->TexWidth <= atlas->TexGlyphPadding || max_height <= atlas->TexGlyphPadding ||
+        (max_texture_size > 0 && total_surface > (ImU64)atlas->TexWidth * max_height))
+        return fail_build();
+    if (!stbtt_PackBegin(&spc, NULL, atlas->TexWidth, max_height, 0, atlas->TexGlyphPadding, NULL))
+        return fail_build();
     ImFontAtlasBuildPackCustomRects(atlas, spc.pack_info);
+    if (max_texture_size > 0)
+        for (const ImFontAtlasCustomRect& rect : atlas->CustomRects)
+            if (!rect.IsPacked())
+                return fail_build();
 
     // 6. Pack each source font. No rendering yet, we are working with rectangles in an infinitely tall texture at this point.
     for (int src_i = 0; src_i < src_tmp_array.Size; src_i++)
@@ -2933,7 +3021,9 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
         if (src_tmp.GlyphsCount == 0)
             continue;
 
-        stbrp_pack_rects((stbrp_context*)spc.pack_info, src_tmp.Rects, src_tmp.GlyphsCount);
+        const int all_packed = stbrp_pack_rects((stbrp_context*)spc.pack_info, src_tmp.Rects, src_tmp.GlyphsCount);
+        if (max_texture_size > 0 && !all_packed)
+            return fail_build();
 
         // Extend texture height and mark missing glyphs as non-packed so we won't render them.
         // FIXME: We are not handling packing failure here (would happen if we got off TEX_HEIGHT_MAX or if a single if larger than TexWidth?)
@@ -2944,9 +3034,14 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
 
     // 7. Allocate texture
     atlas->TexHeight = (atlas->Flags & ImFontAtlasFlags_NoPowerOfTwoHeight) ? (atlas->TexHeight + 1) : ImUpperPowerOfTwo(atlas->TexHeight);
+    if (max_texture_size > 0 && atlas->TexHeight > max_texture_size)
+        return fail_build();
     atlas->TexUvScale = ImVec2(1.0f / atlas->TexWidth, 1.0f / atlas->TexHeight);
-    atlas->TexPixelsAlpha8 = (unsigned char*)IM_ALLOC(atlas->TexWidth * atlas->TexHeight);
-    memset(atlas->TexPixelsAlpha8, 0, atlas->TexWidth * atlas->TexHeight);
+    const size_t pixel_count = (size_t)atlas->TexWidth * (size_t)atlas->TexHeight;
+    atlas->TexPixelsAlpha8 = (unsigned char*)IM_ALLOC(pixel_count);
+    if (!atlas->TexPixelsAlpha8)
+        return fail_build();
+    memset(atlas->TexPixelsAlpha8, 0, pixel_count);
     spc.pixels = atlas->TexPixelsAlpha8;
     spc.height = atlas->TexHeight;
 
@@ -3025,7 +3120,7 @@ static bool ImFontAtlasBuildWithStbTruetype(ImFontAtlas* atlas)
 const ImFontBuilderIO* ImFontAtlasGetBuilderForStbTruetype()
 {
     static ImFontBuilderIO io;
-    io.FontBuilder_Build = ImFontAtlasBuildWithStbTruetype;
+    io.FontBuilder_Build = [](ImFontAtlas* atlas) { return ImFontAtlasBuildWithStbTruetype(atlas, 0); };
     return &io;
 }
 
@@ -3086,6 +3181,8 @@ void ImFontAtlasBuildPackCustomRects(ImFontAtlas* atlas, void* stbrp_context_opa
             IM_ASSERT(pack_rects[i].w == user_rects[i].Width && pack_rects[i].h == user_rects[i].Height);
             atlas->TexHeight = ImMax(atlas->TexHeight, pack_rects[i].y + pack_rects[i].h);
         }
+        else
+            user_rects[i].X = user_rects[i].Y = 0xFFFF;
 }
 
 void ImFontAtlasBuildRender8bppRectFromString(ImFontAtlas* atlas, int x, int y, int w, int h, const char* in_str, char in_marker_char, unsigned char in_marker_pixel_value)

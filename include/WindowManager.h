@@ -27,6 +27,7 @@ public:
     static bool IsAnyWindowOpen();
     static bool ShouldTheGameBePaused();
     static bool ConsumeBlockingWindowOpened();
-    static void Close();
-    static void Open();
+    static bool Close();
+    static bool Open();
+    static void ProcessPendingMenuTransitions();
 };

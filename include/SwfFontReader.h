@@ -18,6 +18,7 @@ namespace SwfFontReader {
         // ascent - descent of the converted faces, in TrueType units. ImGui sizes a face by this extent.
         std::int32_t lineExtent = 0;
         std::int32_t supplementalLineExtent = 0;
+        bool matchSupplementalEmSize = false;
         bool isVanillaFallback = false;
         bool bold = false;
         bool italic = false;

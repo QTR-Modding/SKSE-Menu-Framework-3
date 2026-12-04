@@ -51,6 +51,7 @@
   "Settings.ResetWindows": "Reiniciar Janelas",
   "Settings.BlurBackground": "Desfocar Fundo",
   "Settings.Font": "Fonte:",
+  "Settings.Font.LoadFailed": "Não foi possível carregar as fontes solicitadas. Tente um tamanho menor ou menos intervalos de caracteres.",
   "Settings.GlyphLanguage.Default": "Padrão / Latino",
   "Settings.GlyphLanguage.Chinese": "Chinês",
   "Settings.GlyphLanguage.Japanese": "Japonês",

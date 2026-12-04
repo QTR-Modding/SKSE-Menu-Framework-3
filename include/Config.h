@@ -28,6 +28,12 @@ public:
         bool operator==(const GlyphRangeSelection&) const = default;
     };
 
+    struct FontSettings {
+        std::string primaryFont;
+        GlyphRangeSelection glyphRanges;
+        float size;
+    };
+
     static float MinFontSize;
     static float MaxFontSize;
 
@@ -53,6 +59,10 @@ public:
     static bool EnablePolish;
     static bool EnableVietnamese;
     static float FontSizeMedium;
+    static bool FontLoadFailed;
+    static FontSettings GetFontSettings();
+    static void RecordAppliedFontSettings(FontSettings settings, bool usingFallback = false);
+    static void RestoreAppliedFontSettings();
     static GlyphLanguage GetGlyphLanguage();
     static void SetGlyphLanguage(GlyphLanguage language);
     static GlyphRangeSelection GetGlyphRangeSelection();

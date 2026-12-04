@@ -451,7 +451,7 @@ static void ImGui_ImplWin32_UpdateMonitors()
     bd->WantUpdateMonitors = false;
 }
 
-void    ImGui_ImplWin32_NewFrame()
+void    ImGui_ImplWin32_NewFrame(bool poll_gamepad)
 {
     ImGui_ImplWin32_Data* bd = ImGui_ImplWin32_GetBackendData();
     IM_ASSERT(bd != nullptr && "Context or backend not initialized? Did you call ImGui_ImplWin32_Init()?");
@@ -485,7 +485,10 @@ void    ImGui_ImplWin32_NewFrame()
     }
 
     // Update game controllers (if enabled and available)
-    ImGui_ImplWin32_UpdateGamepads();
+    if (poll_gamepad)
+        ImGui_ImplWin32_UpdateGamepads();
+    else
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
 }
 
 // There is no distinct VK_xxx for keypad enter, instead it is VK_RETURN + KF_EXTENDED, we assign it an arbitrary value to make code more readable (VK_ codes go up to 255)

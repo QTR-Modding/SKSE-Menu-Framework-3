@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "Config.h"
 #include "TextureLoader.h"
 #include "Translations.h"
 #include "imgui.h"
@@ -503,7 +504,7 @@ namespace UI::GamepadNavigation {
 
         panelWindow = ImGui::GetCurrentWindow();
         focusAccent = ImGui::GetStyleColorVec4(ImGuiCol_NavHighlight);
-        suspended = shouldSuspend;
+        suspended = shouldSuspend || !Config::EnableGamepadNavigation.load();
         optionsVisible = false;
         optionsToggleRequested = false;
         recordingItems = false;
@@ -560,6 +561,9 @@ namespace UI::GamepadNavigation {
 
     void NotifyInputDevice(RE::INPUT_DEVICE device) {
         if (device == RE::INPUT_DEVICE::kGamepad) {
+            if (!Config::EnableGamepadNavigation.load()) {
+                return;
+            }
             if (!gamepadActive) {
                 gamepadBecameActive = true;
             }

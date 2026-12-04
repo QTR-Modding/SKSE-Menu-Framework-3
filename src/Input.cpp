@@ -441,7 +441,9 @@ bool UI::KeyBindingCapture::Process(RE::InputEvent* const* events) {
         const bool cancel = eventDevice == RE::INPUT_DEVICE::kKeyboard && eventKey == REX::W32::DIK_ESCAPE;
         if (state == State::Confirming) {
             // Require a fresh raw press; ImGui may still have the captured B press/release queued.
-            if (cancel || (eventDevice == RE::INPUT_DEVICE::kGamepad && eventKey == RE::BSWin32GamepadDevice::Key::kB)) {
+            const bool gamepadBack = eventDevice == RE::INPUT_DEVICE::kGamepad && Config::EnableGamepadNavigation.load() &&
+                                     eventKey == RE::BSWin32GamepadDevice::Key::kB;
+            if (cancel || gamepadBack) {
                 if (button->IsDown()) {
                     device = eventDevice;
                     key = eventKey;
@@ -480,8 +482,16 @@ UI::KeyBindingCapture::State UI::KeyBindingCapture::Poll(unsigned int& capturedK
 
 void UI::TranslateInputEvent(RE::InputEvent* const* a_event, bool capturingBinding) {
     auto& io = ImGui::GetIO();
+    const bool gamepadNavigationEnabled = Config::EnableGamepadNavigation.load();
+    if (!gamepadNavigationEnabled) {
+        g_cursorX = -1.0f;
+        g_cursorY = -1.0f;
+    }
 
     for (auto event = *a_event; event; event = event->next) {
+        if (!gamepadNavigationEnabled && event->GetDevice() == RE::INPUT_DEVICE::kGamepad) {
+            continue;
+        }
         if (auto button = event->AsButtonEvent()) {
             // Release the input that opened capture, and keep mouse Cancel/Clear usable.
             if (!capturingBinding || button->GetDevice() == RE::INPUT_DEVICE::kMouse || button->IsUp()) {

@@ -87,15 +87,20 @@ namespace {
         return false;
     }
 
-    void SyncImGuiGamepadAvailability() {
+    void SyncImGuiGamepadAvailability(bool gamepadNavigationEnabled, bool menuAcceptsInput) {
         ImGuiIO& io = ImGui::GetIO();
         RE::BSInputDeviceManager* inputDeviceManager = RE::BSInputDeviceManager::GetSingleton();
-        const bool gamepadAvailable = inputDeviceManager && inputDeviceManager->IsGamepadEnabled();
+        const bool gamepadAvailable = gamepadNavigationEnabled && inputDeviceManager && inputDeviceManager->IsGamepadEnabled();
 
         if (gamepadAvailable) {
             io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
         } else {
             io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+        }
+        if (gamepadAvailable && menuAcceptsInput) {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        } else {
+            io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
         }
     }
 
@@ -180,14 +185,12 @@ void DisableImGuiInput() {
     io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
     io.ConfigFlags |= ImGuiConfigFlags_NavNoCaptureKeyboard;
     io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
 }
 void EnableImGuiInput() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     io.ConfigFlags &= ~ImGuiConfigFlags_NavNoCaptureKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
 }
 
 RE::InputEvent** RemoveNonPrintScreenInputs(RE::InputEvent** a_event) {
@@ -294,7 +297,6 @@ void Hooks::D3DInitHook::thunk() {
 
     auto& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
     io.IniFilename = nullptr;
     io.MouseDrawCursor = true;
@@ -370,18 +372,20 @@ void Render() {
     // pumped straight into ImGui's IO above, bypassing RE::InputEvent
     // entirely, so a wand-only session needs this cleared without a native
     // keyboard/mouse event ever firing.
-    if (WindowManager::ShouldTheGameBePaused()) {
+    const bool menuAcceptsInput = WindowManager::ShouldTheGameBePaused();
+    if (menuAcceptsInput) {
         EnableImGuiInput();
     } else {
         DisableImGuiInput();
     }
 
     ImGui_ImplDX11_NewFrame();
-    ImGui_ImplWin32_NewFrame();
+    const bool gamepadNavigationEnabled = Config::EnableGamepadNavigation.load();
+    ImGui_ImplWin32_NewFrame(gamepadNavigationEnabled);
     // The Win32 backend only refreshes its XInput capability after receiving
     // WM_DEVICECHANGE. Skyrim owns the window procedure and may not forward
     // that message, so use the game's live device state for hot-plug support.
-    SyncImGuiGamepadAvailability();
+    SyncImGuiGamepadAvailability(gamepadNavigationEnabled, menuAcceptsInput);
     // When connected, size to the helper's panel canvas so wand UV and our own
     // layout share one coordinate space, instead of the flat mirror's resolution.
     if (!g_vrHelper.IsConnected() || !g_vrHelper.ApplyPanelDisplaySize()) {

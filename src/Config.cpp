@@ -18,6 +18,7 @@ unsigned int Config::ToggleKey = 0x3B;
 uint8_t Config::ToggleMode = 0;
 unsigned int Config::ToggleKeyGamePad = 0;
 uint8_t Config::ToggleModeGamePad = 0;
+std::atomic_bool Config::EnableGamepadNavigation{true};
 int Config::DoublePressThreshold = 300;
 bool Config::ConsumeToggleKey = false;
 bool Config::FreezeTimeOnMenu = true;
@@ -47,6 +48,7 @@ void Config::Init() {
 
     ToggleKeyGamePad = GetKeyBinding(ini->GetString("ToggleKeyGamePad", ""), RE::INPUT_DEVICE::kGamepad);
     ToggleModeGamePad = GetToggleMode(ini->GetString("ToggleModeGamePad", "DoublePress"));
+    EnableGamepadNavigation = ini->GetBool("EnableGamepadNavigation", true);
     DoublePressThreshold = ini->GetInt("DoublePressThreshold", 300);
     if (DoublePressThreshold < 50) DoublePressThreshold = 50;
     if (DoublePressThreshold > 2000) DoublePressThreshold = 2000;
@@ -101,6 +103,7 @@ void Config::Save() {
 
     ini->SetBool("FreezeTimeOnMenu", FreezeTimeOnMenu);
     ini->SetBool("BlurBackgroundOnMenu", BlurBackgroundOnMenu);
+    ini->SetBool("EnableGamepadNavigation", EnableGamepadNavigation.load());
 
 
     if (ToggleMode == 0) {

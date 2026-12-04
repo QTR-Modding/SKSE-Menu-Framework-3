@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 class Config {
 public:
     enum class GlyphLanguage : uint8_t {
@@ -43,6 +45,7 @@ public:
     static uint8_t ToggleMode;
     static unsigned int ToggleKeyGamePad;
     static uint8_t ToggleModeGamePad;
+    static std::atomic_bool EnableGamepadNavigation;
     static int DoublePressThreshold;
     static bool ConsumeToggleKey;
     static bool FreezeTimeOnMenu;

@@ -75,7 +75,7 @@ Now it is possible to create custom themes by simply placing JSON files with the
 
 The mod now has its own configuration menu, which allows you to customize many settings while in the game; all changes are persisted in the config file. You can access the menu on Options/Open Settings.
 
-If you are on a gamepad you can select this menu by pressing X
+With gamepad navigation enabled, press X to open Options. Under **Options → Open Settings**, **Enable gamepad navigation** controls whether the controller can interact with the open menu. The gamepad shortcut for opening and closing the menu is configured separately.
 
 ## Unpause
 

@@ -1728,6 +1728,12 @@ void UI::RenderConfigWindow() {
             Config::Save();
         }
 
+        bool gamepadNavigationEnabled = Config::EnableGamepadNavigation.load();
+        if (ImGui::Checkbox(Translations::Get("Settings.EnableGamepadNavigation"), &gamepadNavigationEnabled)) {
+            Config::EnableGamepadNavigation = gamepadNavigationEnabled;
+            Config::Save();
+        }
+
         ImGui::TextUnformatted(Translations::Get("Settings.Font"));
         const auto& fonts = FontManager::fontSizes["Default"];
         if (ImGui::BeginCombo("##PrimaryFont", fonts.defaultFontName.c_str())) {

@@ -75,7 +75,7 @@ bool UI::Renderer::ProcessOpenClose(RE::InputEvent* const* evns) {
         // (a tween menu entry, a mod event) has no controller exit at all.
         // Back unwinds one level at a time - edit, then popup, then page, then
         // the window - rather than dropping straight out of a submenu.
-        if (temp_device == RE::INPUT_DEVICE::kGamepad &&
+        if (temp_device == RE::INPUT_DEVICE::kGamepad && Config::EnableGamepadNavigation.load() &&
             a_event->GetIDCode() ==
                 static_cast<std::uint32_t>(RE::BSWin32GamepadDevice::Key::kB) &&
             a_event->IsDown() && WindowManager::MainInterface->IsOpen.load()) {

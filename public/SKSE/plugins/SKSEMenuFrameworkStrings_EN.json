@@ -50,6 +50,7 @@
   "Settings.ResetWindows": "Reset Windows",
   "Settings.FreezeTime": "Freeze Time",
   "Settings.BlurBackground": "Blur Background",
+  "Settings.EnableGamepadNavigation": "Enable gamepad navigation",
   "Settings.Font": "Font:",
   "Settings.Font.LoadFailed": "The requested fonts could not be loaded. Try a smaller size or fewer glyph ranges.",
   "Settings.GlyphLanguage.Default": "Default / Latin",

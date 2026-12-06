@@ -1729,7 +1729,7 @@ void UI::RenderConfigWindow() {
         }
 
         bool gamepadNavigationEnabled = Config::EnableGamepadNavigation.load();
-        if (ImGui::Checkbox(Translations::Get("Settings.EnableGamepadNavigation"), &gamepadNavigationEnabled)) {
+        if (ToggleButton(Translations::Get("Settings.EnableGamepadNavigation"), &gamepadNavigationEnabled)) {
             Config::EnableGamepadNavigation = gamepadNavigationEnabled;
             Config::Save();
         }

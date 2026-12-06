@@ -41,7 +41,6 @@
 
 // DirectX
 #include <stdio.h>
-#include <d3d10.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #ifdef _MSC_VER

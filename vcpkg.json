@@ -6,7 +6,12 @@
     "fast-cpp-csv-parser",
     "rsm-binary-io",
     "simpleini",
-    "spdlog",
+    {
+      "name": "spdlog",
+      "features": [
+        "wchar"
+      ]
+    },
     "xbyak",
     "nanosvg",
     "rapidcsv",

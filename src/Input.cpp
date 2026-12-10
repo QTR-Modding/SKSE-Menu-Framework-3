@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <vector>
 
 
 ImGuiKey ParseKeyFromKeyboard(RE::BSKeyboardDevice::Key a_key) {
@@ -282,6 +283,9 @@ namespace {
 
     float g_cursorX = -1.0f;
     float g_cursorY = -1.0f;
+
+    std::mutex inputBatchMutex;
+    std::vector<UI::InputBatch> inputBatchQueue;
 }
 
 void UI::UpdateActiveInputDevice(RE::InputEvent* const* events) {
@@ -312,24 +316,20 @@ void UI::UpdateActiveInputDevice(RE::InputEvent* const* events) {
 // the cursor. Without the latter there is no controller route to any
 // pointer-driven widget (sliders, drags, window title bars), while
 // io.MouseDrawCursor is on.
-inline void TranslateThumbstickEvent(ImGuiIO& io, const RE::ThumbstickEvent* stick) {
-    if (stick->IsLeft()) {
-        if (std::abs(stick->xValue) > kStickDeadzone || std::abs(stick->yValue) > kStickDeadzone) {
+inline void TranslateThumbstickEvent(ImGuiIO& io, const UI::InputEvent& stick) {
+    if (stick.thumbstickLeft) {
+        if (std::abs(stick.thumbstickX) > kStickDeadzone || std::abs(stick.thumbstickY) > kStickDeadzone) {
             UI::GamepadNavigation::NotifyGamepadAnalogInput();
         }
-        io.AddKeyEvent(ImGuiKey_GamepadLStickLeft, stick->xValue < -kStickDeadzone);
-        io.AddKeyEvent(ImGuiKey_GamepadLStickRight, stick->xValue > kStickDeadzone);
-        io.AddKeyEvent(ImGuiKey_GamepadLStickUp, stick->yValue > kStickDeadzone);
-        io.AddKeyEvent(ImGuiKey_GamepadLStickDown, stick->yValue < -kStickDeadzone);
+        io.AddKeyEvent(ImGuiKey_GamepadLStickLeft, stick.thumbstickX < -kStickDeadzone);
+        io.AddKeyEvent(ImGuiKey_GamepadLStickRight, stick.thumbstickX > kStickDeadzone);
+        io.AddKeyEvent(ImGuiKey_GamepadLStickUp, stick.thumbstickY > kStickDeadzone);
+        io.AddKeyEvent(ImGuiKey_GamepadLStickDown, stick.thumbstickY < -kStickDeadzone);
         return;
     }
 
-    if (!stick->IsRight()) {
-        return;
-    }
-
-    const float x = std::abs(stick->xValue) > kStickDeadzone ? stick->xValue : 0.0f;
-    const float y = std::abs(stick->yValue) > kStickDeadzone ? stick->yValue : 0.0f;
+    const float x = std::abs(stick.thumbstickX) > kStickDeadzone ? stick.thumbstickX : 0.0f;
+    const float y = std::abs(stick.thumbstickY) > kStickDeadzone ? stick.thumbstickY : 0.0f;
     io.AddKeyEvent(ImGuiKey_GamepadRStickLeft, x < 0.0f);
     io.AddKeyEvent(ImGuiKey_GamepadRStickRight, x > 0.0f);
     io.AddKeyEvent(ImGuiKey_GamepadRStickUp, y > 0.0f);
@@ -351,42 +351,39 @@ inline void TranslateThumbstickEvent(ImGuiIO& io, const RE::ThumbstickEvent* sti
     io.AddMousePosEvent(g_cursorX, g_cursorY);
 }
 
-inline void TranslateButtonEvent(ImGuiIO& io, const RE::ButtonEvent* button) {
-    if (!button->HasIDCode()) {
-        return;
-    }
-    if (button->IsPressed()) {
-        UI::GamepadNavigation::NotifyInputDevice(button->GetDevice());
+inline void TranslateButtonEvent(ImGuiIO& io, const UI::InputEvent& button) {
+    if (button.IsPressed()) {
+        UI::GamepadNavigation::NotifyInputDevice(button.device);
     }
 
-    switch (button->GetDevice()) {
-        case RE::INPUT_DEVICE::kKeyboard:{
-            auto imKey = ParseKeyFromKeyboard(button->GetIDCode());
+    switch (button.device) {
+        case RE::INPUT_DEVICE::kKeyboard: {
+            auto imKey = ParseKeyFromKeyboard(button.keyCode);
             if (imKey == ImGuiKey_None) {
                 break;
             }
-            auto pressed = button->IsPressed();
+            auto pressed = button.IsPressed();
             io.AddKeyEvent(imKey, pressed);
         } break;
         case RE::INPUT_DEVICE::kMouse: {
-            switch (auto key = static_cast<RE::BSWin32MouseDevice::Key>(button->GetIDCode())) {
+            switch (auto key = static_cast<RE::BSWin32MouseDevice::Key>(button.keyCode)) {
                 case RE::BSWin32MouseDevice::Key::kWheelUp:
-                    io.AddMouseWheelEvent(0, button->Value());
+                    io.AddMouseWheelEvent(0, button.value);
                     break;
                 case RE::BSWin32MouseDevice::Key::kWheelDown:
-                    io.AddMouseWheelEvent(0, button->Value() * -1);
+                    io.AddMouseWheelEvent(0, button.value * -1);
                     break;
                 default:
-                    io.AddMouseButtonEvent(key, button->IsPressed());
+                    io.AddMouseButtonEvent(key, button.IsPressed());
                     break;
             }
         } break;
         case RE::INPUT_DEVICE::kGamepad: {
-            auto imKey = ParseKeyFromGamepad(button->GetIDCode());
+            auto imKey = ParseKeyFromGamepad(button.keyCode);
             if (imKey == ImGuiKey_None) {
                 break;
             }
-            io.AddKeyEvent(imKey, button->IsPressed());
+            io.AddKeyEvent(imKey, button.IsPressed());
         } break;
         default:
             break;
@@ -480,7 +477,43 @@ UI::KeyBindingCapture::State UI::KeyBindingCapture::Poll(unsigned int& capturedK
     return result;
 }
 
-void UI::TranslateInputEvent(RE::InputEvent* const* a_event, bool capturingBinding) {
+void UI::AddToInputBatch(InputBatch& inputBatch, RE::InputEvent* const* events, bool capturingBinding) {
+    if (!events || !*events) {
+        return;
+    }
+
+    for (auto event = *events; event; event = event->next) {
+        if (auto button = event->AsButtonEvent()) {
+            if (button->HasIDCode()) {
+                // Release the input that opened capture, and keep mouse Cancel/Clear usable.
+                if (!capturingBinding || button->GetDevice() == RE::INPUT_DEVICE::kMouse || button->IsUp()) {
+                    inputBatch.inputEvents.emplace_back(*button);
+                }
+            }
+        } else if (capturingBinding) {
+            continue;
+        } else if (auto thumbstick = event->AsThumbstickEvent()) {
+            if (thumbstick->IsLeft() || thumbstick->IsRight()) {
+                inputBatch.inputEvents.emplace_back(*thumbstick);
+            }
+        } else if (auto charEvent = event->AsCharEvent()) {
+            inputBatch.inputEvents.emplace_back(*charEvent);
+        }
+    }
+}
+
+void UI::AddToInputBatchQueue(InputBatch& inputBatch) {
+    std::scoped_lock lock(inputBatchMutex);
+    inputBatchQueue.emplace_back(std::move(inputBatch));
+}
+
+void UI::ConsumeInputBatchQueue() {
+    std::vector<InputBatch> batches;
+    {
+        std::scoped_lock lock(inputBatchMutex);
+        batches.swap(inputBatchQueue);
+    }
+
     auto& io = ImGui::GetIO();
     const bool gamepadNavigationEnabled = Config::EnableGamepadNavigation.load();
     if (!gamepadNavigationEnabled) {
@@ -488,22 +521,33 @@ void UI::TranslateInputEvent(RE::InputEvent* const* a_event, bool capturingBindi
         g_cursorY = -1.0f;
     }
 
-    for (auto event = *a_event; event; event = event->next) {
-        if (!gamepadNavigationEnabled && event->GetDevice() == RE::INPUT_DEVICE::kGamepad) {
-            continue;
-        }
-        if (auto button = event->AsButtonEvent()) {
-            // Release the input that opened capture, and keep mouse Cancel/Clear usable.
-            if (!capturingBinding || button->GetDevice() == RE::INPUT_DEVICE::kMouse || button->IsUp()) {
-                TranslateButtonEvent(io, button);
+    for (const auto& batch : batches) {
+        for (const auto device : batch.deviceChanges) {
+            if (gamepadNavigationEnabled || device != RE::INPUT_DEVICE::kGamepad) {
+                GamepadNavigation::NotifyInputDevice(device);
             }
-        } else if (capturingBinding) {
-            continue;
-        } else if (auto thumbstick = event->AsThumbstickEvent()) {
-            TranslateThumbstickEvent(io, thumbstick);
-        } else if (auto charEvent = event->AsCharEvent()) {
-            GamepadNavigation::NotifyInputDevice(RE::INPUT_DEVICE::kKeyboard);
-            io.AddInputCharacter(charEvent->keyCode);
+        }
+        if (batch.pageClosed) {
+            GamepadNavigation::NotifyPageClosed();
+        }
+        for (const auto& event : batch.inputEvents) {
+            if (!gamepadNavigationEnabled && event.device == RE::INPUT_DEVICE::kGamepad) {
+                continue;
+            }
+            switch (event.eventType) {
+                case RE::INPUT_EVENT_TYPE::kButton:
+                    TranslateButtonEvent(io, event);
+                    break;
+                case RE::INPUT_EVENT_TYPE::kThumbstick:
+                    TranslateThumbstickEvent(io, event);
+                    break;
+                case RE::INPUT_EVENT_TYPE::kChar:
+                    GamepadNavigation::NotifyInputDevice(RE::INPUT_DEVICE::kKeyboard);
+                    io.AddInputCharacter(event.keyCode);
+                    break;
+                default:
+                    break;
+            }
         }
     }
 }

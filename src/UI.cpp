@@ -1602,15 +1602,13 @@ void __stdcall UI::RenderMenuWindow() {
 UI::BackAction UI::ResolveBack() {
     // Let ImGui cancel first: a modal, or an in-progress edit, is "inside" the
     // page and has to unwind before the page itself does.
-    if (ImGui::IsAnyItemActive() ||
-        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) {
+    if (UI::Renderer::IsImGuiHandlesBack()) {
         return BackAction::PassToImGui;
     }
 
     // A page is showing: back means return to the tree, not leave the menu.
     if (display_node) {
         display_node = nullptr;
-        GamepadNavigation::NotifyPageClosed();
         return BackAction::PoppedPage;
     }
 

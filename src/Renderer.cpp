@@ -16,10 +16,24 @@
 namespace {
     // Matches GetToggleMode() in Application.cpp: SinglePress/Hold/DoublePress/OFF.
     constexpr std::uint8_t kToggleModeOff = 3;
+
+    std::atomic<bool> imguiItemActive = false;
+    std::atomic<bool> imguiHandlesBack = false;
 }
 
+void UI::Renderer::RecordRenderState() {
+    const bool active = ImGui::IsAnyItemActive();
+    const bool popupOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
 
-bool UI::Renderer::ProcessOpenClose(RE::InputEvent* const* evns) {
+    imguiItemActive.store(active);
+    imguiHandlesBack.store(active || popupOpen);
+}
+
+bool UI::Renderer::IsImGuiItemActive() { return imguiItemActive.load(); }
+
+bool UI::Renderer::IsImGuiHandlesBack() { return imguiHandlesBack.load(); }
+
+bool UI::Renderer::ProcessOpenClose(InputBatch& inputBatch, RE::InputEvent* const* evns) {
     if (!*evns) return false;
 
     for (RE::InputEvent* e = *evns; e; e = e->next) {
@@ -28,7 +42,7 @@ bool UI::Renderer::ProcessOpenClose(RE::InputEvent* const* evns) {
         const auto temp_device = a_event->GetDevice();
         if (!IsSupportedDevice(temp_device)) continue;
         if (a_event->IsPressed()) {
-            UI::GamepadNavigation::NotifyInputDevice(temp_device);
+            inputBatch.deviceChanges.emplace_back(temp_device);
         }
         const auto temp_toggleKey = temp_device == RE::INPUT_DEVICE::kKeyboard ? Config::ToggleKey : Config::ToggleKeyGamePad;
         const auto temp_toggleMode =
@@ -83,6 +97,7 @@ bool UI::Renderer::ProcessOpenClose(RE::InputEvent* const* evns) {
                 case UI::BackAction::PassToImGui:
                     break;  // do not consume: ImGui needs to see the press
                 case UI::BackAction::PoppedPage:
+                    inputBatch.pageClosed = true;
                     return true;
                 case UI::BackAction::CloseMenu:
                     WindowManager::Close();

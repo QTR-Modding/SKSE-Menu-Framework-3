@@ -225,27 +225,33 @@ void Hooks::ProcessInputQueueHook::thunk(RE::BSTEventSource<RE::InputEvent*>* a_
         originalFunction(a_dispatcher, a_event);
         return;
     }
+
+    UI::InputBatch inputBatch;
     UI::UpdateActiveInputDevice(a_event);
     if (UI::keyBindingCapture.Process(a_event)) {
-        UI::TranslateInputEvent(a_event, !UI::keyBindingCapture.IsConfirming());
+        UI::AddToInputBatch(inputBatch, a_event, !UI::keyBindingCapture.IsConfirming());
+        UI::AddToInputBatchQueue(inputBatch);
         constexpr RE::InputEvent* const empty[] = {nullptr};
         originalFunction(a_dispatcher, empty);
         return;
     }
-    bool isInputCapturedByOpenClose = UI::Renderer::ProcessOpenClose(a_event);
+    bool isInputCapturedByOpenClose = UI::Renderer::ProcessOpenClose(inputBatch, a_event);
 
-    if (!ImGui::IsAnyItemActive()) {
+    if (!UI::Renderer::IsImGuiItemActive()) {
         a_event = InputEventHandler::Process(const_cast<RE::InputEvent**>(a_event));
     }
 
     if (isInputCapturedByOpenClose) {
+        UI::AddToInputBatchQueue(inputBatch);
         constexpr RE::InputEvent* const dummy[] = {nullptr};
         originalFunction(a_dispatcher, dummy);
     } else {
         if (WindowManager::ShouldTheGameBePaused()) {
-            UI::TranslateInputEvent(a_event);
+            UI::AddToInputBatch(inputBatch, a_event);
+            UI::AddToInputBatchQueue(inputBatch);
             originalFunction(a_dispatcher, RemoveNonPrintScreenInputs(const_cast<RE::InputEvent**>(a_event)));
         } else {
+            UI::AddToInputBatchQueue(inputBatch);
             originalFunction(a_dispatcher, a_event);
         }
     }
@@ -257,7 +263,7 @@ LRESULT Hooks::WndProcHook::thunk(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lP
         auto& io = ImGui::GetIO();
         io.ClearInputKeys();
     }
-    return func(hWnd, uMsg, wParam, lParam);
+    return CallWindowProcA(func, hWnd, uMsg, wParam, lParam);
 }
 
 void Hooks::D3DInitHook::thunk() {
@@ -342,6 +348,7 @@ void Render() {
         return;
     }
 
+    UI::ConsumeInputBatchQueue();
     if (FontManager::ConsumeAtlasRebuildRequest()) {
         if (ApplyFontSettings(false)) {
             Config::Save();
@@ -430,6 +437,7 @@ void Render() {
 
     UI::SaveWindowSettings();
     FontManager::CleanFont();
+    UI::Renderer::RecordRenderState();
     ImGui::EndFrame();
     ImGui::Render();
     // One output call: VR + helper → flat panel only (the helper composites it

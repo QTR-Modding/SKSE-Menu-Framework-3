@@ -20,6 +20,12 @@ FUNCTION_PREFIX bool RenameSection(const char* path, const char* newName);
 FUNCTION_PREFIX bool DeleteSection(const char* path);
 FUNCTION_PREFIX bool SetSectionFlags(const char* path, uint32_t flags, uint32_t mask = ~0u);
 FUNCTION_PREFIX bool GetSectionFlags(const char* path, uint32_t* out);
+// Opens the main menu on one page. A section without a page of its own opens its first one.
+// Returns false, and opens nothing, when there is no such page or it is hidden or disabled.
+FUNCTION_PREFIX bool OpenMainMenuAt(const char* path);
+typedef void(__stdcall* PageCallback)(const char* path, void* userData);
+// Calls back once for every page a user can open, with the path OpenMainMenuAt takes.
+FUNCTION_PREFIX void ForEachPage(PageCallback callback, void* userData);
 FUNCTION_PREFIX WindowInterface* AddWindow(RenderFunction rendererFunction);
 FUNCTION_PREFIX void PushBig();
 FUNCTION_PREFIX void PushDefault();

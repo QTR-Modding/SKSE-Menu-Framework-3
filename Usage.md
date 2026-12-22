@@ -72,6 +72,18 @@ These functions return `true` when the request is accepted. They return `false` 
 
 Renaming an open page preserves its selection. Deleting the open page, or deleting a section that contains it, clears the selection. The framework does not automatically select another page.
 
+## Opening one page directly
+
+A mod that lists other mods' settings can open the menu on one of them, instead of on the page that was shown last:
+
+```cpp
+SKSEMenuFramework::OpenMainMenuAt("My Mod/Settings");
+```
+
+A section without a page of its own opens its first page, so `"My Mod"` works too. It returns `false`, and opens nothing, when there is no such page or it is hidden or disabled.
+
+`ForEachPage` calls back once for every page a user can open, with the path `OpenMainMenuAt` takes.
+
 ## Organizing and reordering mods
 
 Use the category button beside a mod's archive control to choose a category, move it to **Uncategorized**, or create a new category. **Options > Manage Categories** lets you create, rename, and delete categories. Deleting a category moves its mods to **Uncategorized**.

@@ -40,6 +40,9 @@ namespace UI {
     bool QueueMenuMutation(MenuMutationType type, std::string_view path, std::string_view newName = {});
     bool SetMenuSectionFlags(std::string_view path, uint32_t flags, uint32_t mask);
     bool GetMenuSectionFlags(std::string_view path, uint32_t* out);
+    // Shows the page at path on the next frame. A section without a page of its own shows its first one.
+    bool RequestPage(std::string_view path);
+    std::vector<std::string> GetPagePaths();
     void ApplyPendingMenuMutations();
     void SaveWindowSettings();
     void __stdcall RenderConfigWindow();

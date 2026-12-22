@@ -67,6 +67,8 @@ namespace {
     // Pending renames/deletes change API paths without changing the live tree during rendering.
     std::map<MenuPath::Segments, UI::MenuTree*> projectedMenuNodes;
     bool sectionFlagsChanged = false;
+    UI::MenuTree* requestedPage = nullptr;  // to show on the next frame
+    UI::MenuTree* revealedNode = nullptr;   // to unfold and scroll to in this frame's list
 
     std::string pendingArchiveMenuName;
     UI::MenuTree* pendingArchiveMenu = nullptr;
@@ -373,11 +375,55 @@ namespace {
         return false;
     }
 
+    UI::MenuTree* FindFirstPage(UI::MenuTree* node) {
+        if (node->Flags & (SectionFlags_Hidden | SectionFlags_Disabled)) {
+            return nullptr;
+        }
+        if (node->Render) {
+            return node;
+        }
+        for (const auto& [name, child] : node->SortedChildren) {
+            if (const auto page = FindFirstPage(child)) {
+                return page;
+            }
+        }
+        return nullptr;
+    }
+
+    void CollectPagePaths(const UI::MenuTree* parent, const std::string& parentPath, std::vector<std::string>& paths) {
+        for (const auto& [name, child] : parent->SortedChildren) {
+            if (child->Flags & (SectionFlags_Hidden | SectionFlags_Disabled)) {
+                continue;
+            }
+            const auto path = parentPath.empty() ? MenuPath::EscapeSegment(name)
+                                                 : parentPath + '/' + MenuPath::EscapeSegment(name);
+            if (child->Render) {
+                paths.push_back(path);
+            }
+            CollectPagePaths(child, path, paths);
+        }
+    }
+
+    void ShowRequestedPage() {
+        if (!requestedPage) {
+            return;
+        }
+        display_node = requestedPage;
+        revealedNode = requestedPage;
+        requestedPage = nullptr;
+        if (UI::activeInputDevice.load() == RE::INPUT_DEVICE::kGamepad) {
+            UI::GamepadNavigation::RequestFocus(UI::GamepadNavigation::Area::PageContent);
+        }
+    }
+
     void RefreshSectionAccess() {
         if (!sectionFlagsChanged) {
             return;
         }
         sectionFlagsChanged = false;
+        if (requestedPage && !IsMenuNodeAccessible(UI::RootMenu, requestedPage)) {
+            requestedPage = nullptr;
+        }
         if (display_node && !IsMenuNodeAccessible(UI::RootMenu, display_node)) {
             display_node = nullptr;
             UI::GamepadNavigation::NotifyPageClosed();
@@ -535,6 +581,9 @@ namespace {
             return false;
         }
 
+        if (ContainsNode(location.Node, requestedPage)) {
+            requestedPage = nullptr;
+        }
         if (ContainsNode(location.Node, display_node)) {
             display_node = nullptr;
             UI::GamepadNavigation::NotifyPageClosed();
@@ -1179,8 +1228,13 @@ void RenderNode(std::pair<const std::string, UI::MenuTree*>& node, bool parentDi
     } else if (disabled) {
         node_flags |= ImGuiTreeNodeFlags_NoAutoOpenOnLog;
         ImGui::SetNextItemOpen(false, ImGuiCond_Always);
+    } else if (revealedNode != node.second && ContainsNode(node.second, revealedNode)) {
+        ImGui::SetNextItemOpen(true, ImGuiCond_Always);
     }
     bool node_open = ImGui::TreeNodeEx(node.second, node_flags, "%s", node.first.c_str());
+    if (revealedNode == node.second) {
+        ImGui::SetScrollHereY();
+    }
 
 
     const bool itemClicked = ImGui::IsItemClicked();
@@ -1283,6 +1337,31 @@ bool UI::GetMenuSectionFlags(std::string_view path, uint32_t* out) {
     return true;
 }
 
+bool UI::RequestPage(std::string_view path) {
+    const auto parsedPath = MenuPath::Parse(path);
+    if (!parsedPath) {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(menuTreeMutex);
+    const auto node = FindRequestedMenuNode(*parsedPath);
+    if (!node || !IsMenuNodeAccessible(RootMenu, node)) {
+        return false;
+    }
+    const auto page = FindFirstPage(node);
+    if (!page) {
+        return false;
+    }
+    requestedPage = page;
+    return true;
+}
+
+std::vector<std::string> UI::GetPagePaths() {
+    std::lock_guard<std::recursive_mutex> lock(menuTreeMutex);
+    std::vector<std::string> paths;
+    CollectPagePaths(RootMenu, {}, paths);
+    return paths;
+}
+
 void UI::ApplyPendingMenuMutations() {
     std::lock_guard<std::recursive_mutex> lock(menuTreeMutex);
     ApplyPendingMenuMutationsLocked();
@@ -1326,6 +1405,7 @@ void __stdcall UI::RenderMenuWindow() {
     ApplyPendingMenuMutations();
     std::lock_guard<std::recursive_mutex> lock(menuTreeMutex);
     RefreshSectionAccess();
+    ShowRequestedPage();
 
     auto viewport = ImGui::GetMainViewport();
     ApplyWindowSizeAndPosition(mainWindowSizeAndPosition, viewport->GetCenter(), ImVec2{viewport->Size.x * 0.8f, viewport->Size.y * 0.8f},
@@ -1482,7 +1562,9 @@ void __stdcall UI::RenderMenuWindow() {
         if (showCategories) {
             ImGui::PushID("MenuCategory");
             PushCategoryID(name);
-            if (filter.IsActive() || (requestedCategory && *requestedCategory == name)) {
+            const bool revealed = std::ranges::any_of(
+                menus, [](const auto menu) { return ContainsNode(menu->second, revealedNode); });
+            if (filter.IsActive() || revealed || (requestedCategory && *requestedCategory == name)) {
                 ImGui::SetNextItemOpen(true, ImGuiCond_Always);
             }
             const auto label = name.empty() ? Translations::Get("Categories.Uncategorized") : name.c_str();
@@ -1505,6 +1587,8 @@ void __stdcall UI::RenderMenuWindow() {
             ImGui::BeginDisabled(disabled);
             if (disabled && !item.second->Children.empty()) {
                 ImGui::SetNextItemOpen(false, ImGuiCond_Always);
+            } else if (ContainsNode(item.second, revealedNode)) {
+                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
             }
             const bool headerOpen = ImGui::TreeNodeEx(item.second,
                 ImGuiTreeNodeFlags_CollapsingHeader | ImGuiTreeNodeFlags_AllowOverlap, "");
@@ -1575,6 +1659,8 @@ void __stdcall UI::RenderMenuWindow() {
     ImGui::EndChild();
 
     ImGui::SameLine(0.0f, splitterWidth);
+
+    revealedNode = nullptr;
 
     // Content section
     ImGui::BeginChild("SKSEModControlPanelMenuNode", ImVec2(0, contentHeight), ImGuiChildFlags_Border);

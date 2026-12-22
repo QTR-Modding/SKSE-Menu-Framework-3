@@ -33,6 +33,10 @@ FUNCTION_PREFIX int64_t RegisterInpoutEvent(InputEventCallback callback);
 FUNCTION_PREFIX void UnregisterInputEvent(uint64_t id);
 FUNCTION_PREFIX int64_t RegisterHudElement(HudElementCallback callback);
 FUNCTION_PREFIX void UnregisterHudElement(uint64_t id);
+// Hide / show every HUD element, for mods that hide the HUD (free camera, screenshots, full-screen menus).
+// owner is any name of your own; the elements show again once no owner hides them.
+FUNCTION_PREFIX void SetHudElementsHidden(const char* owner, bool hidden);
+FUNCTION_PREFIX bool AreHudElementsHidden();
 FUNCTION_PREFIX bool IsAnyBlockingWindowOpened();
 FUNCTION_PREFIX ImTextureID LoadTexture(const char* texturePath, ImVec2* size);
 FUNCTION_PREFIX void DisposeTexture(const char* texturePath);

@@ -128,3 +128,11 @@ bool CloseMainMenu() { return WindowManager::Close(); }
 void SetHotkeyEnabled(bool enabled) { UI::Renderer::hotkeyEnabled.store(enabled); }
 
 bool IsHotkeyEnabled() { return UI::Renderer::hotkeyEnabled.load(); }
+
+void SetWindowKeepGameRunning(WindowInterface* window, bool keep) {
+    for (const auto item : WindowManager::Windows) {
+        if (item->Interface == window) {
+            item->KeepGameRunning = keep;
+        }
+    }
+}

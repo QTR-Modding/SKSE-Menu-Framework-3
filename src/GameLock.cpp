@@ -14,10 +14,13 @@ void GameLock::SetState(State currentState) {
     lastState = currentState;
     if (Config::FreezeTimeOnMenu) {
         const auto main = RE::Main::GetSingleton();
+        // Only undo a freeze made here: another mod or the console (tfc 1) may have frozen the game already.
         if (currentState == State::Locked) {
-            main->GetRuntimeData().freezeTime = true;
-            didFreezeTime = true;
-        } else {
+            if (!main->GetRuntimeData().freezeTime) {
+                main->GetRuntimeData().freezeTime = true;
+                didFreezeTime = true;
+            }
+        } else if (didFreezeTime) {
             didFreezeTime = false;
             main->GetRuntimeData().freezeTime = false;
         }

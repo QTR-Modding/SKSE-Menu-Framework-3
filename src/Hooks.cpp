@@ -406,6 +406,10 @@ void Render() {
         if (!WindowManager::ShouldTheGameBePaused()) {
             io.MouseDrawCursor = false;
             GameLock::SetState(GameLock::State::Resume);
+        } else if (!WindowManager::ShouldTheGameFreeze()) {
+            // Only windows that keep the game running: input goes to the window, the world goes on.
+            GameLock::SetState(GameLock::State::Resume);
+            io.MouseDrawCursor = true;
         } else {
             GameLock::SetState(GameLock::State::Locked);
             io.MouseDrawCursor = true;

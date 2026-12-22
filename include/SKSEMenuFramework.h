@@ -21,6 +21,8 @@ FUNCTION_PREFIX bool DeleteSection(const char* path);
 FUNCTION_PREFIX bool SetSectionFlags(const char* path, uint32_t flags, uint32_t mask = ~0u);
 FUNCTION_PREFIX bool GetSectionFlags(const char* path, uint32_t* out);
 FUNCTION_PREFIX WindowInterface* AddWindow(RenderFunction rendererFunction);
+// The window still takes the mouse and keys, but the game behind it is neither frozen nor blurred.
+FUNCTION_PREFIX void SetWindowKeepGameRunning(WindowInterface* window, bool keep);
 FUNCTION_PREFIX void PushBig();
 FUNCTION_PREFIX void PushDefault();
 FUNCTION_PREFIX void PushSmall();

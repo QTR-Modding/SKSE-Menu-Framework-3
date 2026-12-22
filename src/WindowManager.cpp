@@ -61,6 +61,12 @@ bool WindowManager::ShouldTheGameBePaused() {
     return it != WindowManager::Windows.end();
 }
 
+bool WindowManager::ShouldTheGameFreeze() {
+    return std::any_of(WindowManager::Windows.begin(), WindowManager::Windows.end(), [](Window* x) {
+        return x->Interface->IsOpen.load() && x->Interface->BlockUserInput.load() && !x->KeepGameRunning.load();
+    });
+}
+
 bool WindowManager::ConsumeBlockingWindowOpened() {
     bool blockingWindowOpened = false;
 

@@ -16,6 +16,8 @@ public:
     WindowInterface* Interface;
     RenderFunction Render;
     bool WasBlockingOpen{false};
+    // Takes the mouse and keys like any blocking window, but never freezes or blurs the game behind it.
+    std::atomic<bool> KeepGameRunning{false};
 };
 
 
@@ -26,6 +28,7 @@ public:
     static inline WindowInterface* ConfigInterface;
     static bool IsAnyWindowOpen();
     static bool ShouldTheGameBePaused();
+    static bool ShouldTheGameFreeze();  // a blocking window is open that does not keep the game running
     static bool ConsumeBlockingWindowOpened();
     static bool Close();
     static bool Open();

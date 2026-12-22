@@ -128,3 +128,7 @@ bool CloseMainMenu() { return WindowManager::Close(); }
 void SetHotkeyEnabled(bool enabled) { UI::Renderer::hotkeyEnabled.store(enabled); }
 
 bool IsHotkeyEnabled() { return UI::Renderer::hotkeyEnabled.load(); }
+
+void SetHudElementsHidden(const char* owner, bool hidden) { HudManager::SetHidden(owner, hidden); }
+
+bool AreHudElementsHidden() { return HudManager::IsHidden(); }

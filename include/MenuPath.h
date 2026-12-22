@@ -10,4 +10,5 @@ namespace MenuPath {
 
     std::optional<Segments> Parse(std::string_view path);
     std::optional<std::string> ParseSegment(std::string_view segment);
+    std::string EscapeSegment(std::string_view segment);
 }

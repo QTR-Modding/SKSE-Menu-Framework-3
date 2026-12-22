@@ -46,3 +46,15 @@ std::optional<std::string> MenuPath::ParseSegment(std::string_view segment) {
     }
     return std::move(parsed->front());
 }
+
+std::string MenuPath::EscapeSegment(std::string_view segment) {
+    std::string escaped;
+    escaped.reserve(segment.size());
+    for (const char character : segment) {
+        if (character == '/') {
+            escaped.push_back('\\');
+        }
+        escaped.push_back(character);
+    }
+    return escaped;
+}

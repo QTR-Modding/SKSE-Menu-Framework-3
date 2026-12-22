@@ -42,6 +42,19 @@ bool GetSectionFlags(const char* path, uint32_t* out) {
     return UI::GetMenuSectionFlags(path ? path : "", out);
 }
 
+bool OpenMainMenuAt(const char* path) {
+    return UI::RequestPage(path ? path : "") && WindowManager::Open();
+}
+
+void ForEachPage(PageCallback callback, void* userData) {
+    if (!callback) {
+        return;
+    }
+    for (const auto& path : UI::GetPagePaths()) {
+        callback(path.c_str(), userData);
+    }
+}
+
 WindowInterface* AddWindow(RenderFunction rendererFunction) { 
 
     auto newWindow = new Window();
